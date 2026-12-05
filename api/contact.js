@@ -57,8 +57,12 @@ export default async function handler(req, res) {
       'not-sure': 'Not sure yet',
     }[budget] || budget || 'Not specified';
 
+    // Save to Valeur OS first, so the lead email can say if it didn't save (awaited; errors handled internally)
+    const savedToOS = await notifyOSContactIngest({ name, email, business, service, description });
+
     const htmlBody = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; color: #1B2A4A;">
+        ${savedToOS ? '' : `<div style="background:#FBE9E7;border:1px solid #E8B4AA;color:#8A2D1D;padding:14px 16px;border-radius:8px;margin-bottom:20px;font-size:14px;font-weight:600;">Not saved to Valeur OS. Add this lead by hand.</div>`}
         <div style="background: #F0EBE3; padding: 32px; border-radius: 8px; margin-bottom: 24px;">
           <h1 style="font-size: 24px; font-weight: 600; margin: 0 0 8px;">New Project Inquiry</h1>
           <p style="font-size: 14px; color: #6B7280; margin: 0;">Submitted via Valeur Studio Contact Form</p>
@@ -116,9 +120,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // Forward submission to Valeur OS — awaited so it completes before function exits; errors handled internally
-    await notifyOSContactIngest({ name, email, business, service, description });
-
     return res.status(200).json({
       success: true,
       message: 'Your message has been sent. We\'ll be in touch soon.'
@@ -154,7 +155,7 @@ async function notifyOSContactIngest({ name, email, business, service, descripti
 
   if (!ingestUrl || !secret) {
     console.warn('[Contact ingest] Skipped — CONTACT_INGEST_URL or AUDIT_INGEST_SECRET not set');
-    return;
+    return false;
   }
 
   const payload = {
@@ -179,11 +180,14 @@ async function notifyOSContactIngest({ name, email, business, service, descripti
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       console.log('[Contact ingest] OK — lead_id:', data.lead_id ?? '?', '| contact_id:', data.contact_id ?? '?');
+      return true;
     } else {
       const text = await res.text().catch(() => '');
       console.error(`[Contact ingest] Failed — status ${res.status}:`, text.slice(0, 200));
+      return false;
     }
   } catch (err) {
     console.error('[Contact ingest] Error:', err?.message ?? err);
+    return false;
   }
 }

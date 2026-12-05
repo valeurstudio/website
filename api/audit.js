@@ -30,11 +30,11 @@ export default async function handler(req, res) {
     const ctx = { businessName, businessType, whatYouSell: whatTheySell, targetCustomer, websiteGoal: mainGoal };
     const audit = await runAudit(url, ctx);
 
-    // Send lead notification email (awaited so it completes before function exits)
-    await sendLeadEmail({ url, businessName, businessType, whatTheySell, targetCustomer, mainGoal, name, email, phone, notes }, audit);
+    // Save to Valeur OS first, so the lead email can say if it didn't save (awaited; errors handled internally)
+    const savedToOS = await notifyOSIngest({ url, businessName, businessType, whatTheySell, targetCustomer, mainGoal, name, email, phone, notes }, audit);
 
-    // Forward submission to Valeur OS — awaited so it completes before function exits; errors handled internally
-    await notifyOSIngest({ url, businessName, businessType, whatTheySell, targetCustomer, mainGoal, name, email, phone, notes }, audit);
+    // Send lead notification email (awaited so it completes before function exits)
+    await sendLeadEmail({ url, businessName, businessType, whatTheySell, targetCustomer, mainGoal, name, email, phone, notes }, audit, savedToOS);
 
     return res.status(200).json({ success: true, audit });
 
@@ -49,7 +49,7 @@ export default async function handler(req, res) {
 
 // ─── Lead notification ───────────────────────────────────────────────────────
 
-async function sendLeadEmail(lead, audit) {
+async function sendLeadEmail(lead, audit, savedToOS = true) {
   if (!process.env.RESEND_API_KEY) {
     console.warn('RESEND_API_KEY not set — skipping lead email');
     return;
@@ -72,6 +72,7 @@ async function sendLeadEmail(lead, audit) {
 
   const html = `
     <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:600px;margin:0 auto;color:#1B2A4A;">
+      ${savedToOS ? '' : `<div style="background:#FBE9E7;border:1px solid #E8B4AA;color:#8A2D1D;padding:14px 16px;border-radius:8px;margin-bottom:20px;font-size:14px;font-weight:600;">Not saved to Valeur OS. Add this lead by hand.</div>`}
       <div style="background:#F0EBE3;padding:32px;border-radius:8px;margin-bottom:24px;">
         <h1 style="font-size:22px;font-weight:600;margin:0 0 6px;">New Audit Lead</h1>
         <p style="font-size:14px;color:#6B7280;margin:0;">Submitted via Valeur Studio Website Audit</p>
@@ -129,7 +130,7 @@ async function notifyOSIngest(lead, audit) {
 
   if (!ingestUrl || !secret) {
     console.warn('[OS ingest] Skipped — VALEUR_OS_INGEST_URL or AUDIT_INGEST_SECRET not set');
-    return;
+    return false;
   }
 
   const siteUrl      = (process.env.SITE_URL || '').replace(/\/$/, '');
@@ -166,11 +167,14 @@ async function notifyOSIngest(lead, audit) {
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       console.log('[OS ingest] OK — audit_request_id:', data.audit_request_id ?? '?', '| lead_id:', data.lead_id ?? '?');
+      return true;
     } else {
       const text = await res.text().catch(() => '');
       console.error(`[OS ingest] Failed — status ${res.status}:`, text.slice(0, 200));
+      return false;
     }
   } catch (err) {
     console.error('[OS ingest] Error:', err?.message ?? err);
+    return false;
   }
 }
